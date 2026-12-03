@@ -8,7 +8,7 @@ const JSZip = require('jszip');
 const { parseHeading } = require('../src/core/parse/titles');
 const { analyze, applyEdits } = require('../src/core/pipeline');
 
-async function analyzeDocxArchive(t, documents) {
+async function analyzeDocxArchive(t, documents, prefix = 'WORKING/') {
   const parent = await fs.realpath(os.tmpdir());
   const dir = await fs.mkdtemp(path.join(parent, 'pdfmaker-special-docx-'));
   t.after(async () => {
@@ -24,7 +24,7 @@ async function analyzeDocxArchive(t, documents) {
     const paragraphs = [{ text: heading }, ...(subtitle ? [{ text: subtitle, bold: true }] : []),
       { text: `Основной текст документа ${filename}.` }];
     doc.file('word/document.xml', `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs.map(p => `<w:p><w:r>${p.bold ? '<w:rPr><w:b/></w:rPr>' : ''}<w:t>${escape(p.text)}</w:t></w:r></w:p>`).join('')}</w:body></w:document>`);
-    archive.file(`WORKING/${filename}`, await doc.generateAsync({ type: 'nodebuffer' }));
+    archive.file(`${prefix}${filename}`, await doc.generateAsync({ type: 'nodebuffer' }));
   }
   const file = path.join(dir, 'WORKING.zip');
   await fs.writeFile(file, await archive.generateAsync({ type: 'nodebuffer' }));
@@ -107,14 +107,14 @@ test('unnumbered special DOCX headings preserve chapter numbers from both filena
   }
 });
 
-test('technical CH indexes do not turn a prologue and chapter one into competing versions', async t => {
+test('CH export indexes number chapters while retaining an unnumbered prologue', async t => {
   const result = await analyzeDocxArchive(t, [
     ['CH0001 — Те, кто меня встречает.docx', 'Пролог. Те, кто меня встречает'],
     ['CH0002 — Пока не утихнет плач.docx', 'Глава 1. Пока не утихнет плач'],
   ]);
   assert.deepEqual(result.summary.chapters.map(ch => [ch.kind, ch.number, ch.title]), [
     ['prologue', null, 'Те, кто меня встречает'],
-    ['chapter', 1, 'Пока не утихнет плач'],
+    ['chapter', 2, 'Пока не утихнет плач'],
   ]);
   assert.deepEqual(result.audit.duplicates, []);
   assert.deepEqual(result.sourceWarnings, []);
@@ -135,7 +135,7 @@ test('CH exports retain file order across interludes and restarted document numb
     'CH0001 — Начало.docx', 'CH0002 — Интерлюдия.docx', 'CH0003 — Продолжение.docx',
     'CH0004 — Дополнение.docx', 'CH0005 — Возвращение.docx',
   ]);
-  assert.deepEqual(result.summary.chapters.map(ch => ch.number), [1, 2, 2, 0, 1]);
+  assert.deepEqual(result.summary.chapters.map(ch => ch.number), [1, 2, 3, 4, 5]);
   assert.deepEqual(result.audit.duplicates, []);
   assert.deepEqual(result.audit.gaps, []);
   assert.deepEqual(result.sourceWarnings, []);
@@ -152,6 +152,31 @@ test('CH export audit reports missing source indexes despite restarted chapter n
   assert.deepEqual(result.audit.duplicates, []);
   assert.equal(result.sourceWarnings.length, 1);
   assert.match(result.sourceWarnings[0], /109/);
+});
+
+test('a root-level CH file completes the only indexed folder in a ZIP', async t => {
+  const result = await analyzeDocxArchive(t, [
+    ['WORKING/CH0108 — Возвращение.docx', 'Глава 1. Возвращение'],
+    ['WORKING/CH0110 — Праздник.docx', 'Глава 2. Праздник'],
+    ['CH0109 — Авторское послесловие.docx', 'Авторское послесловие'],
+  ], '');
+  assert.deepEqual(result.summary.chapters.map(ch => ch.number), [108, 109, 110]);
+  assert.deepEqual(result.summary.chapters.map(ch => ch.sourceName), [
+    'CH0108 — Возвращение.docx', 'CH0109 — Авторское послесловие.docx', 'CH0110 — Праздник.docx',
+  ]);
+  assert.deepEqual(result.audit.gaps, []);
+  assert.deepEqual(result.sourceWarnings, []);
+});
+
+test('a root-level CH file is not assigned to an arbitrary book when a ZIP has two indexed folders', async t => {
+  const result = await analyzeDocxArchive(t, [
+    ['one/CH0108.docx', 'Глава 1. Начало'], ['one/CH0110.docx', 'Глава 2. Конец'],
+    ['two/CH0201.docx', 'Глава 1. Другая книга'], ['two/CH0202.docx', 'Глава 2. Конец'],
+    ['CH0109.docx', 'Отдельный документ.'],
+  ], '');
+  assert.deepEqual(result.audit.gaps, [109]);
+  assert.equal(result.audit.sourceGaps.length, 1);
+  assert.match(result.audit.sourceGaps[0].source, /one$/);
 });
 
 test('a numbered CH export keeps epilogues in their exported positions', async t => {

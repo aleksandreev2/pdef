@@ -42,9 +42,9 @@ test('DOCX in ZIP uses its internal chapter number and title with an opaque file
   assert.equal(ch.title, 'Выпускная поездка — Сеул');
   assert.equal(ch.blocks[0].runs[0].text, 'Настоящий текст главы.');
 });
-test('technical CH index cannot override an explicit heading inside DOCX', async t => {
+test('CH export index supplies the assembly number while the DOCX heading supplies its title', async t => {
   const ch = await importDoc(t, 'CH0002 — Глава 1. Начало.docx', [{ text: 'Глава 1. Начало' }, { text: 'Текст.' }]);
-  assert.equal(ch.number, 1);
+  assert.equal(ch.number, 2);
   assert.equal(ch.title, 'Начало');
   assert.ok(ch.issues.some(s => s.includes('номер') || s.includes('Номер')));
 });

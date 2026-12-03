@@ -50,7 +50,7 @@ function naturalCompare(a, b) {
 function exportSequence(file, section) {
   if (!section.technicalIndex || BOOK_EXT.has(extOf(file.name))) return {};
   const index = Number(file.name.match(/^CH(\d{1,4})(?!\d)/i)[1]);
-  return { sourceGroup: path.dirname(file.relPath), sourceOrder: index, sourceIndex: index };
+  return { sourceGroup: file.exportGroup || path.dirname(file.relPath), sourceOrder: index, sourceIndex: index };
 }
 
 /* ───────────────────────── раскрытие входных путей ───────────────────────── */
@@ -72,6 +72,13 @@ async function collectFiles(inputPaths, warnings) {
   async function expandZip(zipPath, buffer, origin) {
     const zip = await JSZip.loadAsync(buffer);
     const names = Object.keys(zip.files).sort(naturalCompare);
+    // A chapter added to the ZIP root can complete its sole exported folder.
+    // Multiple indexed folders remain separate books; do not guess between them.
+    const indexedDirs = new Set(names.filter(name => !zip.files[name].dir && !isJunk(name) &&
+      (TEXT_EXT.has(extOf(name)) || DOC_EXT.has(extOf(name))) &&
+      /^CH\d{1,4}(?!\d)/i.test(path.posix.basename(name)))
+      .map(name => path.posix.dirname(name)).filter(dir => dir !== '.'));
+    const onlyIndexedDir = indexedDirs.size === 1 ? [...indexedDirs][0] : null;
     for (const name of names) {
       const entry = zip.files[name];
       if (entry.dir || isJunk(name)) continue;
@@ -83,6 +90,8 @@ async function collectFiles(inputPaths, warnings) {
         read: () => entry.async('nodebuffer'),
         stream: () => Readable.wrap(entry.nodeStream('nodebuffer')),
         origin,
+        ...(onlyIndexedDir && path.posix.dirname(name) === '.'
+          ? { exportGroup: `${zipPath}/${onlyIndexedDir}` } : {}),
       });
     }
   }
@@ -184,7 +193,7 @@ async function importSources(inputPaths, opts = {}) {
     if (headingFromText) {
       if (section.number !== null && headingFromText.number !== null && section.number !== headingFromText.number) {
         issues.push(section.technicalIndex
-          ? `Индекс экспорта (${source.sourceIndex}), номер главы в документе (${headingFromText.number}); порядок чтения сохранён по индексу файла`
+          ? `Номер главы в документе (${headingFromText.number}); для сборки выбран индекс файла (${source.sourceIndex})`
           : `Номер в имени файла (${section.number}) отличается от заголовка (${headingFromText.number}); выбран номер из документа`);
       }
       const genericGalleryHeading = section.kind === KIND.COVER_GALLERY &&
@@ -195,6 +204,7 @@ async function importSources(inputPaths, opts = {}) {
         if (!section.fixedKind) section.kind = headingFromText.kind;
       }
     }
+    if (source.sourceIndex !== undefined && section.kind === KIND.CHAPTER) section.number = source.sourceIndex;
     if (sourceOrder !== undefined && !blocks.length) return;
     const imageOnlyGallery = section.kind === KIND.CHAPTER && (section.number === null || section.number === 0) &&
       blocks.some(b => b.type === 'image') && blocks.every(b => b.type === 'image' || b.type === 'sep');
