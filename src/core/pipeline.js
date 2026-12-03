@@ -116,7 +116,7 @@ function summarize(book, includeAssets = true) {
   return {
     chapters: book.chapters.map((ch) => ({
       id: ch.id,
-      sourceKey: JSON.stringify([ch.sourceFile, ch.sourceOrder ?? null]),
+      sourceKey: JSON.stringify([ch.sourceFile, ch.sourceIndex === undefined ? ch.sourceOrder ?? null : null]),
       kind: ch.kind,
       number: ch.number,
       title: ch.title,

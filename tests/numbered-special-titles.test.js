@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const JSZip = require('jszip');
 const { parseHeading } = require('../src/core/parse/titles');
-const { analyze } = require('../src/core/pipeline');
+const { analyze, applyEdits } = require('../src/core/pipeline');
 
 async function analyzeDocxArchive(t, documents) {
   const parent = await fs.realpath(os.tmpdir());
@@ -105,6 +105,133 @@ test('unnumbered special DOCX headings preserve chapter numbers from both filena
       assert.equal(chapter.include, true);
     });
   }
+});
+
+test('technical CH indexes do not turn a prologue and chapter one into competing versions', async t => {
+  const result = await analyzeDocxArchive(t, [
+    ['CH0001 — Те, кто меня встречает.docx', 'Пролог. Те, кто меня встречает'],
+    ['CH0002 — Пока не утихнет плач.docx', 'Глава 1. Пока не утихнет плач'],
+  ]);
+  assert.deepEqual(result.summary.chapters.map(ch => [ch.kind, ch.number, ch.title]), [
+    ['prologue', null, 'Те, кто меня встречает'],
+    ['chapter', 1, 'Пока не утихнет плач'],
+  ]);
+  assert.deepEqual(result.audit.duplicates, []);
+  assert.deepEqual(result.sourceWarnings, []);
+  assert.equal(result.audit.included, 2);
+  assert.equal(result.audit.chapters, 1);
+  assert.ok(result.summary.chapters.every(ch => ch.include && ch.blocks === 1));
+});
+
+test('CH exports retain file order across interludes and restarted document numbering', async t => {
+  const result = await analyzeDocxArchive(t, [
+    ['CH0001 — Начало.docx', 'Глава 1. Начало'],
+    ['CH0002 — Интерлюдия.docx', 'Обычный текст интерлюдии.'],
+    ['CH0003 — Продолжение.docx', 'Глава 2. Продолжение'],
+    ['CH0004 — Дополнение.docx', 'Глава 0. Дополнение'],
+    ['CH0005 — Возвращение.docx', 'Глава 1. Возвращение'],
+  ]);
+  assert.deepEqual(result.summary.chapters.map(ch => ch.sourceName), [
+    'CH0001 — Начало.docx', 'CH0002 — Интерлюдия.docx', 'CH0003 — Продолжение.docx',
+    'CH0004 — Дополнение.docx', 'CH0005 — Возвращение.docx',
+  ]);
+  assert.deepEqual(result.summary.chapters.map(ch => ch.number), [1, 2, 2, 0, 1]);
+  assert.deepEqual(result.audit.duplicates, []);
+  assert.deepEqual(result.audit.gaps, []);
+  assert.deepEqual(result.sourceWarnings, []);
+  assert.ok(result.summary.chapters.every(ch => ch.include));
+});
+
+test('CH export audit reports missing source indexes despite restarted chapter numbers', async t => {
+  const result = await analyzeDocxArchive(t, [
+    ['CH0107 — Дополнение.docx', 'Глава 0. Дополнение'],
+    ['CH0108 — Возвращение.docx', 'Глава 1. Возвращение'],
+    ['CH0110 — Праздник.docx', 'Обычный текст праздника.'],
+  ]);
+  assert.deepEqual(result.audit.gaps, [109]);
+  assert.deepEqual(result.audit.duplicates, []);
+  assert.equal(result.sourceWarnings.length, 1);
+  assert.match(result.sourceWarnings[0], /109/);
+});
+
+test('a numbered CH export keeps epilogues in their exported positions', async t => {
+  const result = await analyzeDocxArchive(t, [
+    ['CH0001 — Начало.docx', 'Глава 1. Начало'],
+    ['CH0002 — Конец.docx', 'Эпилог. Конец'],
+    ['CH0003 — Спецвыпуск.docx', 'Глава 2. Спецвыпуск'],
+  ]);
+  assert.deepEqual(result.summary.chapters.map(ch => ch.kind), ['chapter', 'epilogue', 'chapter']);
+  assert.deepEqual(result.audit.gaps, []);
+});
+
+test('separate CH export folders do not create gaps or duplicates between books', async t => {
+  const result = await analyzeDocxArchive(t, [
+    ['one/CH0010.docx', 'Глава 1. Начало'], ['one/CH0011.docx', 'Глава 2. Конец'],
+    ['two/CH0100.docx', 'Глава 1. Начало'], ['two/CH0101.docx', 'Глава 2. Конец'],
+  ]);
+  assert.deepEqual(result.audit.gaps, []);
+  assert.deepEqual(result.audit.duplicates, []);
+});
+
+test('repeated CH file indexes still warn about competing versions', async t => {
+  const result = await analyzeDocxArchive(t, [
+    ['CH0001 — Первая версия.docx', 'Глава 1. Первая версия'],
+    ['CH0001 — Вторая версия.docx', 'Глава 2. Вторая версия'],
+  ]);
+  assert.equal(result.audit.duplicates.length, 1);
+  assert.equal(result.audit.duplicates[0].versions.length, 2);
+  assert.match(result.sourceWarnings[0], /CH0001/);
+});
+
+test('CH selection refresh uses source gaps and preserves existing saved source keys', async t => {
+  const result = await analyzeDocxArchive(t, [
+    ['CH0001.docx', 'Глава 1. Начало'], ['CH0002.docx', 'Глава 0. Дополнение'],
+    ['CH0003.docx', 'Глава 1. Возвращение'],
+  ]);
+  const middle = result.summary.chapters.find(ch => ch.sourceName === 'CH0002.docx');
+  assert.equal(middle.sourceKey, JSON.stringify([middle.sourcePath, null]));
+  const edited = applyEdits({ chapters: [{ id: middle.id, include: false }] });
+  assert.deepEqual(edited.summary.chapters.map(ch => ch.sourceName), ['CH0001.docx', 'CH0002.docx', 'CH0003.docx']);
+  assert.deepEqual(edited.audit.gaps, [2]);
+  assert.match(edited.sourceWarnings[0], /CH0002/);
+  assert.deepEqual(applyEdits({ chapters: [{ id: middle.id, include: true }] }).audit.gaps, []);
+});
+
+test('a CH0000 illustration section retains its numeric export index', async t => {
+  const result = await analyzeDocxArchive(t, [
+    ['CH0000 — Иллюстрации.docx', 'Глава 0. Иллюстрации'],
+    ['CH0002.docx', 'Глава 1. Начало'],
+  ]);
+  assert.equal(result.summary.chapters[0].kind, 'illustrations');
+  assert.deepEqual(result.audit.gaps, [1]);
+  assert.equal(result.audit.firstNumber, 0);
+  assert.match(result.sourceWarnings[0], /CH0001/);
+});
+
+test('special headings override technical CH indexes and keep separately formatted subtitles', async t => {
+  for (const [heading, kind] of [
+    ['Пролог', 'prologue'], ['Эпилог', 'epilogue'],
+    ['Послесловие автора', 'afterword'], ['Экстра', 'extra'],
+  ]) {
+    await t.test(kind, async t => {
+      const result = await analyzeDocxArchive(t, [['CH0313.docx', heading, 'После бури']]);
+      const chapter = result.summary.chapters[0];
+      assert.equal(chapter.kind, kind);
+      assert.equal(chapter.number, null);
+      assert.equal(chapter.title, 'После бури');
+      assert.equal(chapter.blocks, 1);
+      assert.equal(chapter.include, true);
+    });
+  }
+});
+
+test('a technical CH index remains a fallback when the document has no heading', async t => {
+  const result = await analyzeDocxArchive(t, [['CH0002 — Начало.docx', 'Обычный текст без заголовка.']]);
+  const chapter = result.summary.chapters[0];
+  assert.equal(chapter.kind, 'chapter');
+  assert.equal(chapter.number, 2);
+  assert.equal(chapter.title, 'Начало');
+  assert.equal(chapter.blocks, 2);
 });
 
 test('numbered DOCX afterwords and same-titled epilogues stay ordered and included without false gaps', async t => {

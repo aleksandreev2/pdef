@@ -76,6 +76,7 @@ function makeChapter(init) {
     sourceFile: init.sourceFile || '',
     sourceName: init.sourceName || '',
     ...(init.sourceGroup ? {sourceGroup:init.sourceGroup,sourceOrder:init.sourceOrder} : {}),
+    ...(init.sourceIndex !== undefined ? { sourceIndex: init.sourceIndex } : {}),
     kind: init.kind || KIND.CHAPTER,
     number: init.number === undefined ? null : init.number,
     title: init.title || '',

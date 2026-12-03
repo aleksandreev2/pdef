@@ -24,6 +24,7 @@ function contentHash(blocks) {
 
 /** Ключ тождества главы: номер+тип, иначе нормализованное название. */
 function identityKey(ch) {
+  if (ch.sourceIndex !== undefined) return JSON.stringify(['export', ch.sourceGroup, ch.sourceIndex]);
   if (ch.number !== null) return `${ch.kind}#${ch.number}`;
   const t = normForHash(ch.title || ch.sourceName);
   return `${ch.kind}:${t}`;
@@ -95,7 +96,7 @@ function findDuplicates(chapters) {
       byHash.get(hash).push(ch);
     }
     const exact = [...byHash.values()].filter(copies => copies.length > 1);
-    const sameNativeBook = first.number === null && first.sourceGroup &&
+    const sameNativeBook = first.sourceIndex === undefined && first.number === null && first.sourceGroup &&
       group.every(ch => ch.sourceGroup === first.sourceGroup);
     if (sameNativeBook) {
       for (const copies of exact) addMatch(copies, [copies]);
@@ -115,8 +116,9 @@ function findDuplicates(chapters) {
       versions.set(ch, { file: ch.sourceName, words: contentStats(ch.blocks).words, include: ch.include });
     }
     duplicates.push({
-      number: first.number,
-      label: chapterLabel(first),
+      number: first.sourceIndex ?? first.number,
+      label: first.sourceIndex === undefined ? chapterLabel(first) : `CH${String(first.sourceIndex).padStart(4, '0')}`,
+      ...(first.sourceIndex === undefined ? {} : { sourceIndex: first.sourceIndex }),
       identical,
       versions: [...versions.values()],
       exactCopies: exact.map(copies => copies.map(ch => versions.get(ch))),
@@ -127,6 +129,8 @@ function findDuplicates(chapters) {
 /** Recheck the selected book without reselecting duplicate versions. */
 function refreshAuditSelection(report, chapters) {
   report.gaps = [];
+  report.chapterGaps = [];
+  report.sourceGaps = [];
   report.firstNumber = null;
   report.lastNumber = null;
   report.shortSuspects = [];
@@ -139,20 +143,35 @@ function refreshAuditSelection(report, chapters) {
   report.duplicates = findDuplicates(chapters);
   /* ── нумерация и пропуски ── */
   const active = chapters.filter((c) => c.include);
-  const nums = active
-    .filter((c) => c.kind === KIND.CHAPTER && c.number !== null)
-    .map((c) => c.number)
-    .sort((a, b) => a - b);
+  const sequences = new Map([['chapters', []]]);
+  for (const ch of active) {
+    if (ch.sourceIndex !== undefined) {
+      if (!sequences.has(ch.sourceGroup)) sequences.set(ch.sourceGroup, []);
+      sequences.get(ch.sourceGroup).push(ch.sourceIndex);
+    } else if (ch.kind === KIND.CHAPTER && ch.number !== null) {
+      sequences.get('chapters').push(ch.number);
+    }
+  }
+  const nums = [...sequences.values()].flat().sort((a, b) => a - b);
 
   report.numbers = nums;
   if (nums.length) {
     report.firstNumber = nums[0];
     report.lastNumber = nums[nums.length - 1];
-    const present = new Set(nums);
-    for (let n = nums[0]; n <= nums[nums.length - 1]; n += 1) {
-      if (!present.has(n)) report.gaps.push(n);
-    }
   }
+  for (const [source, numbers] of sequences) {
+    if (!numbers.length) continue;
+    const sorted = [...numbers].sort((a, b) => a - b);
+    const present = new Set(sorted);
+    const gaps = [];
+    for (let n = sorted[0]; n < sorted[sorted.length - 1]; n += 1) {
+      if (!present.has(n)) gaps.push(n);
+    }
+    if (source === 'chapters') report.chapterGaps = gaps;
+    else if (gaps.length) report.sourceGaps.push({ source, numbers: gaps });
+    report.gaps.push(...gaps);
+  }
+  report.gaps = [...new Set(report.gaps)].sort((a, b) => a - b);
 
   /* ── подозрительно короткие главы ── */
   const wordCounts = active.filter(c => c.kind === KIND.CHAPTER).map(c => contentStats(c.blocks).words).filter(n => n > 0);
@@ -196,14 +215,16 @@ function missingNumbers(numbers) {
 
 function auditWarnings(report) {
   const warnings = [
-    ...(report.gaps.length ? [`В выбранной книге отсутствуют главы: ${missingNumbers(report.gaps)}. Проверьте исходники и включённые главы.`] : []),
+    ...((report.chapterGaps ?? report.gaps).length ? [`В выбранной книге отсутствуют главы: ${missingNumbers(report.chapterGaps ?? report.gaps)}. Проверьте исходники и включённые главы.`] : []),
+    ...(report.sourceGaps || []).map(group => `В выбранном экспорте «${group.source}» отсутствуют файлы: ${group.numbers.map(n => `CH${String(n).padStart(4, '0')}`).join(', ')}. Проверьте исходники и включённые главы.`),
     ...report.empty.map(e => `Пустой файл «${e.file}»: нет текста или иллюстраций. Он исключён из книги.`),
     ...report.broken.map(e => `Файл «${e.file}» не разобран и исключён из книги: ${e.reason.replace(/^Файл не разобран:\s*/, '')}`),
   ];
   for (const match of report.duplicates) {
     const included = match.versions.filter(version => version.include);
     if (included.length < 2) continue;
-    const reason = match.number === null ? 'Выбрано несколько разделов с одним названием' : 'Выбрано несколько глав с одним номером';
+    const reason = match.sourceIndex !== undefined ? 'Выбрано несколько файлов с одним индексом экспорта'
+      : match.number === null ? 'Выбрано несколько разделов с одним названием' : 'Выбрано несколько глав с одним номером';
     warnings.push(`${reason} «${match.label}»: ${included.map(version => version.file).join(', ')}.`);
   }
   return warnings;

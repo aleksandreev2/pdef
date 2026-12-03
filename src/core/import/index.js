@@ -46,6 +46,13 @@ function naturalCompare(a, b) {
   return String(a).localeCompare(String(b), 'ru', { numeric: true, sensitivity: 'base' });
 }
 
+/** CH indexes describe an export's reading order, independently of its headings. */
+function exportSequence(file, section) {
+  if (!section.technicalIndex || BOOK_EXT.has(extOf(file.name))) return {};
+  const index = Number(file.name.match(/^CH(\d{1,4})(?!\d)/i)[1]);
+  return { sourceGroup: path.dirname(file.relPath), sourceOrder: index, sourceIndex: index };
+}
+
 /* ───────────────────────── раскрытие входных путей ───────────────────────── */
 
 /** Collect a manifest. Read or inflate each file only when its parser needs it. */
@@ -170,11 +177,15 @@ async function importSources(inputPaths, opts = {}) {
   }
 
   function appendChapter(file, rawParas, section, issues, encoding, sourceOrder) {
+    const source = sourceOrder === undefined ? exportSequence(file, section)
+      : { sourceGroup: file.relPath, sourceOrder };
     const { blocks, droppedTitle, headingFromText } = buildBlocks(rawParas, section);
     if (droppedTitle) issues.push('Заголовок документа перенесён в название раздела');
     if (headingFromText) {
       if (section.number !== null && headingFromText.number !== null && section.number !== headingFromText.number) {
-        issues.push(`Номер в имени файла (${section.number}) отличается от заголовка (${headingFromText.number}); выбран номер из документа`);
+        issues.push(section.technicalIndex
+          ? `Индекс экспорта (${source.sourceIndex}), номер главы в документе (${headingFromText.number}); порядок чтения сохранён по индексу файла`
+          : `Номер в имени файла (${section.number}) отличается от заголовка (${headingFromText.number}); выбран номер из документа`);
       }
       const genericGalleryHeading = section.kind === KIND.COVER_GALLERY &&
         headingFromText.number === 0 && !headingFromText.title;
@@ -192,7 +203,7 @@ async function importSources(inputPaths, opts = {}) {
     chapters.push(makeChapter({ id: `ch${chapters.length + 1}`, sourceFile: file.relPath,
       sourceName: sourceOrder === undefined ? file.name : `${file.name} — ${String(sourceOrder+1).padStart(4,'0')}. ${section.title || 'Раздел'}`,
       kind, number: imageOnlyGallery ? null : section.number, title: section.title, blocks, include: blocks.length > 0, issues, encoding,
-      ...(sourceOrder === undefined ? {} : { sourceGroup: file.relPath, sourceOrder }),
+      ...source,
     }));
   }
   const bookMetadata = [];
@@ -273,6 +284,7 @@ async function importSources(inputPaths, opts = {}) {
           blocks: [],
           include: false,
           issues: [`Файл не разобран: ${e.message}`],
+          ...exportSequence(file, section),
         }),
       );
     } finally {

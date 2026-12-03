@@ -140,7 +140,7 @@ function buildBlocks(rawParas, section) {
       cleaned.splice(index, 1);
     }
     // Сохраняем номер из имени файла у глав с ненумерованным заголовком «Эпилог» и т. п.
-    if (headingFromText && section.kind === KIND.CHAPTER && section.number !== null &&
+    if (headingFromText && !section.technicalIndex && section.kind === KIND.CHAPTER && section.number !== null &&
         headingFromText.number === null &&
         [KIND.PROLOGUE, KIND.EPILOGUE, KIND.AFTERWORD, KIND.EXTRA].includes(headingFromText.kind)) {
       headingFromText = {

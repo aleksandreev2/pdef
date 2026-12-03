@@ -130,7 +130,11 @@ function inferNativeNumbers(parts) {
 function fromFilename(filename) {
   const base = restoreFilenameChars(stripExt(filename));
   const parsed = parseHeading(base.replace(/_/g, ' '));
-  if (parsed) return parsed;
+  if (parsed) {
+    // Compact CH indexes identify exported files, not numbered book sections.
+    if (/^CH\d{1,4}(?!\d)/i.test(base)) parsed.technicalIndex = true;
+    return parsed;
+  }
   return { kind: KIND.CHAPTER, number: null, title: base.trim() };
 }
 
