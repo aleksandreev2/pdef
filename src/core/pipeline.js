@@ -420,8 +420,9 @@ async function assetThumbnail(assetId) {
   if (!coverThumbnails.has(asset)) {
     if (coverThumbnails.size >= 16) coverThumbnails.delete(coverThumbnails.keys().next().value);
     coverThumbnails.set(asset, (async () => {
-      const { createCanvas, loadImage } = require('@napi-rs/canvas');
-      const image = await loadImage(asset.data);
+      const { createCanvas } = require('@napi-rs/canvas');
+      const { loadImageBuffer } = require('./image-decode');
+      const image = await loadImageBuffer(asset.data);
       if (!image.width || !image.height) return null;
       const scale = Math.min(1, 256 / Math.max(image.width, image.height));
       const canvas = createCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)));

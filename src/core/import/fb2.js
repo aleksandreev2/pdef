@@ -207,6 +207,21 @@ function makeReader(encoding, addAsset) {
   function resolveImages(raw) {
     return raw.filter(para => {
       if (para.image) {
+        const ownExport = nodeText(find(find(description, 'document-info'), 'program-used')).trim() === 'PDFMaker Mobile';
+        const binary = binaries.get(String(para.image.href || '').replace(/^#/, ''));
+        const data = binary?.data;
+        // PDFMaker's raster ornaments have fixed canvas sizes. Only its own
+        // exports use this rule; unrelated FB2 artwork is left intact.
+        if (ownExport && binary?.ext === 'png' && data?.length >= 24 &&
+            data.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) && data.readUInt32BE(16) === 1000) {
+          const height = data.readUInt32BE(20);
+          if (height === 280) return false;
+          if (height === 160) {
+            delete para.image;
+            para.runs = [makeRun('* * *')];
+            return true;
+          }
+        }
         const assetId = image(para.image.href);
         if (!assetId) return false;
         para.image = { assetId, alt: para.image.alt };

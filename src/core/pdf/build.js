@@ -293,8 +293,9 @@ async function openCoverImage(doc, asset) {
       return doc.openImage(png);
     }
     if (!['webp', 'gif', 'bmp', 'avif', 'ico'].includes(asset.ext)) throw originalError;
-    const { createCanvas, loadImage } = require('@napi-rs/canvas');
-    const image = await loadImage(asset.data);
+    const { createCanvas } = require('@napi-rs/canvas');
+    const { loadImageBuffer } = require('../image-decode');
+    const image = await loadImageBuffer(asset.data);
     const scale = Math.min(1, 2400 / Math.max(image.width, image.height));
     const canvas = createCanvas(Math.max(1, Math.round(image.width * scale)), Math.max(1, Math.round(image.height * scale)));
     canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);

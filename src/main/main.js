@@ -74,8 +74,8 @@ ipcMain.handle('dialog:pickSources', async () => {
     title: 'Выберите главы, папку или архив',
     properties: ['openFile', 'multiSelections'],
     filters: [
-      { name: 'Главы, книги и архивы', extensions: ['txt', 'docx', 'gdocx', 'docm', 'fb2', 'mobi', 'azw3', 'zip'] },
-      { name: 'Электронные книги', extensions: ['fb2', 'mobi', 'azw3'] },
+      { name: 'Главы, книги и архивы', extensions: ['txt', 'docx', 'gdocx', 'docm', 'epub', 'fb2', 'pdf', 'mobi', 'azw3', 'zip'] },
+      { name: 'Электронные книги', extensions: ['epub', 'fb2', 'pdf', 'mobi', 'azw3'] },
       { name: 'Текст', extensions: ['txt'] },
       { name: 'Документы Word и Google Docs', extensions: ['docx', 'gdocx', 'docm'] },
       { name: 'Архивы', extensions: ['zip'] },

@@ -20,8 +20,9 @@ function illustrationOptions(input = {}) {
 async function compressAsset(asset, preset) {
   // Keep vector graphics and animation intact. Decode only local buffers.
   if (!['jpg', 'jpeg', 'png', 'webp', 'bmp'].includes(String(asset.ext).toLowerCase())) return { ...asset };
-  const { createCanvas, loadImage } = require('@napi-rs/canvas');
-  const image = await loadImage(asset.data);
+  const { createCanvas } = require('@napi-rs/canvas');
+  const { loadImageBuffer } = require('./image-decode');
+  const image = await loadImageBuffer(asset.data);
   if (!image.width || !image.height || image.width * image.height > 40000000) {
     throw new Error('изображение слишком большое для обработки');
   }

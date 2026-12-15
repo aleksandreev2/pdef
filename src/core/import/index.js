@@ -14,10 +14,12 @@ const { parseDocx } = require('./docx');
 const { parseTxt } = require('./txt');
 const { parseFb2Stream } = require('./fb2');
 const { parseKindle } = require('./kindle');
+const { parseEpub } = require('./epub');
+const { parsePdf } = require('./pdf');
 
 const TEXT_EXT = new Set(['txt', 'text', 'md']);
 const DOC_EXT = new Set(['docx', 'gdocx', 'docm']);
-const BOOK_EXT = new Set(['fb2', 'mobi', 'azw3']);
+const BOOK_EXT = new Set(['fb2', 'epub', 'pdf', 'mobi', 'azw3']);
 const IMG_EXT = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp']);
 const IMG_MIME = {
   jpg: 'image/jpeg',
@@ -149,7 +151,7 @@ async function importSources(inputPaths, opts = {}) {
 
   const files = await collectFiles(inputPaths, warnings);
   if (!files.length) {
-    return { chapters: [], assets: new Map(), loose: [], warnings: [...warnings, 'Не найдено файлов TXT, DOCX, FB2, MOBI или AZW3'] };
+    return { chapters: [], assets: new Map(), loose: [], warnings: [...warnings, 'Не найдено файлов TXT, DOCX, EPUB, FB2, PDF, MOBI или AZW3'] };
   }
 
   /* Реестр ресурсов с дедупликацией по SHA-1: одна и та же иллюстрация,
@@ -235,13 +237,16 @@ async function importSources(inputPaths, opts = {}) {
         continue;
       }
       if (BOOK_EXT.has(ext)) {
-        const res = ext === 'fb2' ? await parseFb2Stream(file.stream(), addAsset) : await parseKindle(buffer, addAsset);
+        const res = ext === 'fb2' ? await parseFb2Stream(file.stream(), addAsset)
+          : ext === 'epub' ? await parseEpub(buffer, addAsset)
+          : ext === 'pdf' ? await parsePdf(buffer, (page, pages) => onProgress({ done: done - 1 + page / pages, total: docs.length, label: `${file.name} — страница ${page} из ${pages}` }))
+          : await parseKindle(buffer, addAsset);
         if (!res) {
           appendChapter(file, [], section, issues, encoding);
           continue;
         }
         const before = chapters.length;
-        const inferred = ext === 'fb2' ? inferNativeNumbers(res.sections) : new Map();
+        const inferred = ['fb2', 'epub'].includes(ext) ? inferNativeNumbers(res.sections) : new Map();
         for (let i=0;i<res.sections.length;i++) {
           const part = res.sections[i];
           const label = part.title || (res.sections.length===1 ? res.title : '') || 'Раздел '+(i+1);

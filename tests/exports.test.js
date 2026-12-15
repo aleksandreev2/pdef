@@ -33,7 +33,9 @@ for(const format of ['txt','fb2']) test(`${format.toUpperCase()} exports only se
     assert.match(text, /владелец команды «<a l:href="https:\/\/ranobelib\.me\/ru\/team\/11969--dom-nekromanta">Дом Некроманта<\/a>»\./);
     const imported=await importSources([report.fb2.path]);
     assert.equal(imported.title,'Новая книга & путь');assert.equal(imported.chapters.length,2);
-    assert.ok(imported.chapters.flatMap(c=>c.blocks).some(b=>b.type==='image'));
+    const blocks = imported.chapters.flatMap(c=>c.blocks);
+    assert.ok(blocks.some(b=>b.type==='sep'));
+    assert.ok(!blocks.some(b=>b.type==='image'));
   } else {
     assert.ok(text.includes('* * *'));
     assert.ok(text.includes('Документ создан с помощью PDeF.\r\nРазработчик — dollar\r\nвладелец команды «Дом Некроманта».\r\n\r\n' +
